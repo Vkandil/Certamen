@@ -5,6 +5,7 @@ import type { ModelInfo } from './types';
 export interface ModelRaw {
   id: string;
   name?: string;
+  description?: string;
   created?: number;
   hugging_face_id?: string | null;
   context_length?: number;
@@ -33,8 +34,26 @@ export function normalizeModel(raw: ModelRaw): ModelInfo {
   };
   // OpenRouter reports `created` in seconds since epoch.
   if (typeof raw.created === 'number' && raw.created > 0) model.createdAt = raw.created * 1000;
+  // An old dated snapshot re-listed later (pixtral-large-2502 listed in Nov 2026) keeps its real age.
+  const stamped = stampDate(raw.id);
+  if (stamped !== undefined && model.createdAt !== undefined && stamped < model.createdAt - STAMP_SLACK_MS) model.createdAt = stamped;
   if (raw.hugging_face_id) model.openWeights = true;
+  if (raw.description && FLAGSHIP_WORDING.test(raw.description)) model.flagshipHint = true;
   return model;
+}
+
+/** "Google's flagship reasoning model", "the flagship model in the GPT-6.3 series", "Anthropic's most capable model". */
+const FLAGSHIP_WORDING = /\b(?:the|its|\w+'s)\s+(?:new\s+)?(?:flagship|most capable)\b/i;
+const STAMP_SLACK_MS = 90 * 24 * 60 * 60 * 1000;
+
+/** Release month from a trailing YYMM stamp (mistral-small-2603 = March 2026). MMDD stamps (-0813) never match. */
+export function stampDate(id: string): number | undefined {
+  const match = /-(\d{2})(\d{2})$/.exec(id.replace(/:.*$/, ''));
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (year < 23 || month < 1 || month > 12) return undefined;
+  return Date.UTC(2000 + year, month - 1, 1);
 }
 
 export function isTextModel(model: ModelInfo): boolean {

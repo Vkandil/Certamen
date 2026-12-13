@@ -112,9 +112,10 @@ Start from recommended model families, then tune each slot. You can mix frontier
 New models ship every few weeks, so Certamen does not hard-code model ids. It reads the live OpenRouter catalog and decides from the data:
 
 - **Release date** (`created` in the catalog): the newest release of a lab is usually the one people want to try.
-- **Price tier**: within a lab, the priciest recent model is treated as its flagship. This separates "Opus" from "Haiku" without parsing names.
+- **Price tier**: within a lab, the priciest recent model is treated as its flagship. This separates "Opus" from "Haiku" without parsing names. When several models share the top tier (within 20%), the one the catalog calls the lab's flagship wins, then the newest.
+- **Newest of each family**: a release hides the older ones of the same family at a similar price (`gpt-6.3-astra` hides `gpt-6.2-astra`), and a dated snapshot re-listed late (`pixtral-large-2502`) keeps its real age.
 - **One lab per slot**: models from different labs disagree for real, which is the point of a debate. Anthropic, OpenAI, Google and xAI come first; within each tier, labs that shipped a flagship in the last 45 days move up.
-- **No duplicates or non-debaters**: `:` variants (`:free`, `:batch`…), router aliases, safety classifiers (`*guard*`) and premium twins (`x-pro` / `x-fast` when plain `x` exists) are never suggested.
+- **No duplicates or non-debaters**: `:` variants (`:free`, `:batch`…), router aliases, safety classifiers (`*guard*`), image/video generators, gated twins for verified organizations (`claude-mythos-*`, `*-cyber`), multi-agent swarms and premium twins (`x-pro` / `x-fast` / `x-prime` when plain `x` exists) are never suggested.
 - **Your habits**: the models you run most often feed the "Your usual" preset. These counts stay in your browser.
 - **Weekly overlay**: `public/featured-models.json` can pin or exclude models and reorder labs. The `Refresh featured models` workflow recomputes it every Monday and opens a pull request when the lineup changes. It only needs "Allow GitHub Actions to create and approve pull requests" in the repository settings.
 

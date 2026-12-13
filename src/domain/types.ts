@@ -12,6 +12,8 @@ export interface ModelInfo {
   createdAt?: number;
   /** True when the catalog links the model to published weights (Hugging Face). */
   openWeights?: boolean;
+  /** The catalog description calls it the lab's flagship / most capable model (tie-break only). */
+  flagshipHint?: boolean;
 }
 
 export interface Contendens {

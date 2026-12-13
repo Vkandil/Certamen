@@ -209,6 +209,59 @@ describe('lineup', () => {
     expect(flagshipFor(noisy, 'google')?.id).toBe('google/gemini-3.6-pro');
   });
 
+  it('follows the December 2026 catalog: newest release per family, no gated twins or image generators', () => {
+    const dec = [
+      m('anthropic/claude-fable-5.1', 100, 60),
+      m('anthropic/claude-fable-5.2', 30, 48, { flagshipHint: true }),
+      m('anthropic/claude-mythos-5', 40, 60),
+      m('anthropic/claude-mythos-5.2', 30, 48),
+      m('anthropic/claude-haiku-5.5', 60, 0.6),
+      m('openai/gpt-5.6-cyber', 40, 87.5),
+      m('openai/gpt-6-astra', 95, 60),
+      m('openai/gpt-6.2-astra', 25, 48),
+      m('openai/gpt-6.3-astra', 2, 48, { flagshipHint: true }),
+      m('openai/gpt-5.6-luna', 150, 1.4),
+      m('openai/gpt-6-luna', 80, 0.6),
+      m('google/gemini-4-argon', 60, 24, { flagshipHint: true }),
+      m('google/gemini-4-carbon', 33, 24),
+      m('google/gemini-nano-banana-3', 5, 9, { outputModalities: ['image', 'text'] }),
+      m('x-ai/grok-4.3', 220, 3.75),
+      m('x-ai/grok-4.7', 80, 8),
+      m('x-ai/grok-4.20-multi-agent', 250, 3.75),
+      m('z-ai/glm-5.3', 110, 1.47),
+      m('z-ai/glm-5.3-prime', 80, 6.96),
+      m('z-ai/glm-5.4', 10, 5.8, { openWeights: true }),
+      m('qwen/qwen3.8-max-0902', 100, 8),
+      m('qwen/qwen3.8-max-prime', 80, 16),
+      m('qwen/qwen4-max', 25, 5.7)
+    ];
+    const ctx2 = { models: dec, now: NOW };
+    expect(buildPreset('best', ctx2).map((item) => item.model.id).sort()).toEqual([
+      'anthropic/claude-fable-5.2', 'google/gemini-4-argon', 'openai/gpt-6.3-astra', 'x-ai/grok-4.7'
+    ]);
+    const fast = buildPreset('fast', ctx2).map((item) => item.model.id);
+    expect(fast).toContain('openai/gpt-6-luna');
+    expect(fast).toContain('x-ai/grok-4.3');
+    expect(fast.some((id) => id.includes('banana'))).toBe(false);
+    expect(flagshipFor(dec, 'z-ai')?.id).toBe('z-ai/glm-5.4');
+    expect(flagshipFor(dec, 'qwen')?.id).toBe('qwen/qwen4-max');
+    expect(recommendedArbiter(['anthropic/claude-fable-5.2', 'openai/gpt-6.3-astra'], ctx2)?.id).not.toMatch(/mythos|cyber/);
+    expect(upgradesFor(['openai/gpt-6.2-astra', 'qwen/qwen3.8-max-0902'], ctx2).map((item) => item.to.id))
+      .toEqual(['openai/gpt-6.3-astra', 'qwen/qwen4-max']);
+  });
+
+  it('reads flagship wording and old snapshot stamps from the catalog', () => {
+    const argon = normalizeModel({ id: 'google/gemini-4-argon', description: "Gemini 4 Argon is Google's flagship reasoning model." });
+    expect(argon.flagshipHint).toBe(true);
+    expect(normalizeModel({ id: 'google/gemini-4-carbon', description: 'A frontier Gemini 4 model.' }).flagshipHint).toBeUndefined();
+    // re-listed in Nov 2026, released Feb 2025
+    const relisted = normalizeModel({ id: 'mistralai/pixtral-large-2502', created: Date.UTC(2026, 10, 20) / 1000 });
+    expect(relisted.createdAt).toBe(Date.UTC(2025, 1, 1));
+    // MMDD stamps are not years
+    expect(normalizeModel({ id: 'deepseek/deepseek-v4-pro-0813', created: 1_786_000_000 }).createdAt).toBe(1_786_000_000_000);
+    expect(familyKey('qwen/qwen3.8-max-0902')).toBe(familyKey('qwen/qwen4-max'));
+  });
+
   it('still works when the catalog has no release dates', () => {
     const undated = catalog.map((model) => ({ ...model, createdAt: undefined }));
     expect(flagshipFor(undated, 'openai')?.id).toBe('openai/gpt-5.6-sol-pro');

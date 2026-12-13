@@ -7,7 +7,8 @@ import type { ModelInfo } from './types';
 /** Labs we suggest by default, in tie-break order. One lab per slot keeps the debate diverse. */
 /** Frontier labs people expect to see first; a fresh release only reorders labs within the same tier. */
 export const TOP_LABS = ['anthropic', 'openai', 'google', 'x-ai'];
-export const MAJOR_LABS = [...TOP_LABS, 'deepseek', 'moonshotai', 'qwen', 'mistralai', 'z-ai', 'meta-llama'];
+/** Meta publishes its current models (Muse) as "meta/"; "meta-llama/" only holds the 2024-2025 Llama releases. */
+export const MAJOR_LABS = [...TOP_LABS, 'deepseek', 'moonshotai', 'qwen', 'mistralai', 'z-ai', 'meta'];
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const NEW_WINDOW_DAYS = 30;
@@ -55,8 +56,12 @@ export interface Upgrade {
 const VARIANT = /(^|[-_ .:/])(mini|nano|lite|tiny|micro|small|haiku|embed(ding)?|moderation|audio|tts|realtime|search|image|vision|ocr|distill)([-_ .:]|$)/i;
 /** Safety classifiers (llama-guard, gpt-oss-safeguard...) are not debaters. */
 const CLASSIFIER = /guard|moderat|classif/i;
-/** Premium/priority SKUs of a model that also exists without the suffix (gpt-6.1-pro, claude-opus-5-fast). */
-const PREMIUM_SUFFIX = /-(pro|fast|max|turbo|high)$/i;
+/** Premium/priority SKUs of a model that also exists without the suffix (gpt-6.1-pro, claude-opus-5-fast, glm-5.3-prime). */
+const PREMIUM_SUFFIX = /-(pro|fast|max|turbo|high|prime)$/i;
+/** Gated twins for verified organizations (claude-mythos = Fable for cyber defenders, gpt-5.6-cyber) and agent swarms. */
+const RESTRICTED = /(^|[-_ .])(cyber|mythos|multi-agent)([-_ .\d]|$)/i;
+/** Trailing snapshot stamps: -0902, -2603, -20260420, -2026-04-20. */
+const DATE_STAMP = /-(\d{4}|\d{8}|\d{4}-\d{2}-\d{2})$/;
 /** Code specialists (grok-build, codex, qwen-coder) are poor generalist debaters. */
 const CODE_SPECIALIST = /(^|[-_ .])(build|code|coder|codex)([-_ .\d]|$)/i;
 
@@ -82,15 +87,51 @@ function isPriced(model: ModelInfo): boolean {
   return totalPricePerMillion(model) > 0;
 }
 
-function suggestible(model: ModelInfo, featured?: FeaturedOverlay): boolean {
-  return !isAliasOrFree(model) && isPriced(model) && !CLASSIFIER.test(model.id) && !(featured?.exclude ?? []).includes(model.id);
+/** Image/video generators (nano-banana, omni) list text output too, but cannot hold a debate. */
+function textOnlyOutput(model: ModelInfo): boolean {
+  return model.outputModalities.every((modality) => modality === 'text');
 }
 
-/** True for "x-pro" / "x-fast" when plain "x" is also listed: the plain model is the one to debate with. */
+function suggestible(model: ModelInfo, featured?: FeaturedOverlay): boolean {
+  return !isAliasOrFree(model) && isPriced(model) && textOnlyOutput(model)
+    && !CLASSIFIER.test(model.id) && !isRestricted(model) && !(featured?.exclude ?? []).includes(model.id);
+}
+
+export function isRestricted(model: ModelInfo): boolean {
+  return RESTRICTED.test(model.id.split('/')[1] ?? model.id);
+}
+
+function undated(id: string): string {
+  return id.replace(/:.*$/, '').replace(DATE_STAMP, '');
+}
+
+/** True for "x-pro" / "x-fast" when plain "x" (or a dated "x-0902") is also listed: the plain model is the one to debate with. */
 function hasPlainSibling(model: ModelInfo, pool: ModelInfo[]): boolean {
   if (!PREMIUM_SUFFIX.test(model.id)) return false;
   const plain = model.id.replace(PREMIUM_SUFFIX, '');
-  return pool.some((other) => other.id === plain);
+  return pool.some((other) => other.id !== model.id && undated(other.id) === plain);
+}
+
+/** A newer release of the same family at a comparable price (a much cheaper one is a smaller size). */
+function newerInFamily(model: ModelInfo, pool: ModelInfo[]): ModelInfo | undefined {
+  const family = familyKey(model.id);
+  return pool
+    .filter((other) => other.id !== model.id && familyKey(other.id) === family)
+    .filter((other) => (other.createdAt ?? 0) > (model.createdAt ?? 0) + DAY_MS)
+    .filter((other) => totalPricePerMillion(other) >= totalPricePerMillion(model) * 0.5)
+    .sort(byNewest)[0];
+}
+
+/**
+ * One entry per family: gpt-6.3-astra hides gpt-6.2-astra and gpt-6-astra, premium twins are dropped.
+ * `maxPriceRatio` keeps an older release when its successor costs more (grok-4.3 stays a Fast pick next to grok-4.7).
+ */
+function currentReleases(models: ModelInfo[], maxPriceRatio = Infinity): ModelInfo[] {
+  return models.filter((model) => {
+    if (hasPlainSibling(model, models)) return false;
+    const newer = newerInFamily(model, models);
+    return !newer || totalPricePerMillion(newer) > totalPricePerMillion(model) * maxPriceRatio;
+  });
 }
 
 export function isCodeSpecialist(model: ModelInfo): boolean {
@@ -111,18 +152,21 @@ function byNewest(a: ModelInfo, b: ModelInfo): number {
 
 /** The most capable recent model of a lab: priciest non-variant release in the lab's recent window. */
 export function flagshipFor(models: ModelInfo[], lab: string, featured?: FeaturedOverlay): ModelInfo | undefined {
-  const labModels = models.filter((model) => model.author === lab && suggestible(model, featured) && !isVariant(model));
-  const pool = labModels.filter((model) => !hasPlainSibling(model, labModels));
+  const pool = currentReleases(models.filter((model) => model.author === lab && suggestible(model, featured) && !isVariant(model)));
   if (pool.length === 0) return undefined;
   const latest = newest(pool);
   const recent = latest > 0 ? pool.filter((model) => (model.createdAt ?? 0) >= latest - FLAGSHIP_WINDOW_DAYS * DAY_MS) : pool;
-  return [...recent].sort((a, b) => totalPricePerMillion(b) - totalPricePerMillion(a) || byNewest(a, b))[0];
+  // Top price tier (within 20% of the priciest): the model the lab itself calls its flagship
+  // (Gemini 4 Argon over Carbon, Kimi K3.1 Pro over K3), else the newest, else the priciest.
+  const top = Math.max(...recent.map(totalPricePerMillion));
+  return recent
+    .filter((model) => totalPricePerMillion(model) >= top * 0.8)
+    .sort((a, b) => Number(!!b.flagshipHint) - Number(!!a.flagshipHint) || byNewest(a, b) || totalPricePerMillion(b) - totalPricePerMillion(a))[0];
 }
 
 /** A cheap, recent model of a lab: cheapest among the lab's five newest releases. */
 export function fastFor(models: ModelInfo[], lab: string, featured?: FeaturedOverlay): ModelInfo | undefined {
-  const labModels = models.filter((model) => model.author === lab && suggestible(model, featured) && !isCodeSpecialist(model));
-  const pool = labModels.filter((model) => !hasPlainSibling(model, labModels));
+  const pool = currentReleases(models.filter((model) => model.author === lab && suggestible(model, featured) && !isCodeSpecialist(model)), 1.25);
   if (pool.length === 0) return undefined;
   const recent = [...pool].sort(byNewest).slice(0, 5);
   return recent.sort((a, b) => totalPricePerMillion(a) - totalPricePerMillion(b) || byNewest(a, b))[0];
@@ -225,7 +269,7 @@ export function alternativesFor(modelId: string, rosterIds: string[], ctx: Lineu
 
 /** "opus-5" and "opus-5.5" share a family; "gpt-6.1" and "gpt-6.1-pro" do not. */
 export function familyKey(id: string): string {
-  return id.replace(/:.*$/, '').replace(/\d+(?:[.-]\d+)*/g, '#');
+  return undated(id).replace(/\d+(?:[.-]\d+)*/g, '#');
 }
 
 /** Newer releases of the roster's models, and replacements for models that left the catalog. */
